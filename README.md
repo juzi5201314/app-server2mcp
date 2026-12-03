@@ -114,7 +114,7 @@ pnpm start -- --cwd /absolute/path/to/project
 pnpm start -- --no-tunnel
 ```
 
-`Ctrl+C` / `SIGTERM` 会关闭 HTTP、隧道与 Codex；POSIX 系统同时终止各自进程组中的子命令。子进程异常退出时，整个服务退出并设置非零退出码，不自动重放可能有副作用的开发操作。Windows 使用直接子进程终止，未验证完整子进程树清理；当前验证环境为 Linux。
+`Ctrl+C` / `SIGTERM` 会关闭 HTTP、隧道与 Codex，也会取消后续隧道重试；POSIX 系统同时终止各自进程组中的子命令。除下述临时隧道创建限流外，子进程异常退出时，整个服务退出并设置非零退出码，不自动重放可能有副作用的开发操作。Windows 使用直接子进程终止，未验证完整子进程树清理；当前验证环境为 Linux。
 
 ## 配置
 
@@ -134,6 +134,7 @@ pnpm start -- --no-tunnel
 | `--tunnel-token <token>` | `CLOUDFLARE_TUNNEL_TOKEN` | 未设置；与公网 URL 配对使用固定隧道 |
 | `--public-url <URL>` | `PUBLIC_URL` | 固定隧道的 HTTPS origin，例如 `https://codex.example.com`，不含 `/mcp` |
 | `--tunnel` / `--no-tunnel` | `TUNNEL_ENABLED` | 默认启用；没有固定隧道配置时使用临时隧道 |
+| `--tunnel-retries <次数>` | `TUNNEL_RETRIES` | 默认 `10`；临时隧道创建遇 429 时立即重试的次数，不含首次尝试，`0` 关闭重试 |
 | `--experimental` / `--no-experimental` | `CODEX_EXPERIMENTAL` | 默认启用实验协议；关闭时只导出稳定接口 |
 | `--codex-arg <参数>`，可重复 | `CODEX_ARGS` | 默认 `[]`；环境值为 JSON 字符串数组，CLI 整体覆盖环境数组 |
 | `--allowed-origin <origin>`，可重复 | `ALLOWED_ORIGINS` | 默认无额外 origin；环境值逗号分隔，CLI 整体覆盖；本地和实际公网地址自动允许 |
@@ -183,6 +184,10 @@ PORT=3000
 保存固定隧道配置不会保存 MCP 认证 token。通过 `--auth-token` 或 `.env` 的 `MCP_AUTH_TOKEN` 可固定 URL / Bearer 访问凭据或 OAuth 授权页凭据；OAuth 客户端的注册和令牌仍在重启后失效，需要重新连接授权。
 
 临时隧道不需要 Cloudflare 账号。程序通过独立临时配置避免用户现有 cloudflared 配置干扰，并将固定隧道 token 通过子进程环境传递，避免出现在启动参数中。
+
+如果创建临时隧道时返回 `quick tunnel provisioning failed with status 429`，程序会明确提示“Cloudflare 临时隧道创建被限流（HTTP 429，请求过于频繁）”，并**立即重试，默认最多 10 次**，不加入退避等待。终端会显示当前重试次数和上限；每次重试前都会停止旧进程、清理临时配置。重试次数不包含首次尝试，默认最多启动 11 次；全部失败后保留错误详情并退出，可以稍后再试或配置固定隧道。
+
+通过 `app-server2mcp --tunnel-retries 20` 调整次数，或使用环境变量 `TUNNEL_RETRIES=20`；`--tunnel-retries 0` 关闭重试。自动重试仅用于临时隧道创建阶段的明确 429；认证、参数、其他状态码和已经就绪后的退出均不会重新创建隧道。cloudflared 失败时会显示截取且已隐藏密钥的诊断输出，即使原始错误没有日志等级，也不会只剩一个退出码。
 
 ## MCP 工具与开发流程
 

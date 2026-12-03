@@ -11,6 +11,7 @@ export interface Config {
   codexArgs: string[];
   cloudflaredBin: string;
   tunnel: boolean;
+  tunnelRetries: number;
   tunnelToken?: string;
   publicUrl?: string;
   authToken: string;
@@ -38,6 +39,7 @@ export const help = `app-server2mcp：将本机 Codex app-server 暴露为远程
   --tunnel-token <token>      本次启动使用的 Cloudflare Tunnel token
   --public-url <HTTPS URL>    固定隧道 origin，不含 /mcp
   --tunnel / --no-tunnel      启用隧道 / 仅启动本地 MCP（默认启用）
+  --tunnel-retries <次数>     临时隧道创建遇 429 时立即重试的次数（默认 10，0 关闭）
   --experimental             启用 Codex 实验协议（默认启用）
   --no-experimental          仅导出稳定协议
   --codex-arg <参数>          传给 app-server 的参数，可重复
@@ -94,6 +96,7 @@ export function readConfig(env: NodeJS.ProcessEnv, args: string[], saved?: Saved
     'codex-bin': { type: 'string' }, 'cloudflared-bin': { type: 'string' },
     'auth-token': { type: 'string' }, 'tunnel-token': { type: 'string' }, 'public-url': { type: 'string' },
     tunnel: { type: 'boolean' }, 'no-tunnel': { type: 'boolean' },
+    'tunnel-retries': { type: 'string' },
     experimental: { type: 'boolean' }, 'no-experimental': { type: 'boolean' },
     'codex-arg': { type: 'string', multiple: true },
     'event-capacity': { type: 'string' }, 'allowed-origin': { type: 'string', multiple: true },
@@ -156,6 +159,7 @@ export function readConfig(env: NodeJS.ProcessEnv, args: string[], saved?: Saved
     cwd, codexBin: executable(values['codex-bin'] ?? env.CODEX_BIN ?? 'codex', 'CODEX_BIN'), codexArgs,
     cloudflaredBin: executable(values['cloudflared-bin'] ?? env.CLOUDFLARED_BIN ?? 'cloudflared', 'CLOUDFLARED_BIN'),
     tunnel, tunnelToken, publicUrl, authToken,
+    tunnelRetries: integer(values['tunnel-retries'] ?? env.TUNNEL_RETRIES ?? '10', 'TUNNEL_RETRIES', 0, Number.MAX_SAFE_INTEGER),
     allowedOrigins: (values['allowed-origin'] ?? (env.ALLOWED_ORIGINS ?? '').split(',').filter(Boolean))
       .map((value) => origin(value.trim())),
     experimental: !values['no-experimental'] && (values.experimental ?? boolean(env.CODEX_EXPERIMENTAL, 'CODEX_EXPERIMENTAL', true)),

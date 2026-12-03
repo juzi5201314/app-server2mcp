@@ -11,23 +11,45 @@ export interface TunnelOptions {
   port: number;
   token?: string;
   publicUrl?: string;
+  retries?: number;
   signal?: AbortSignal;
   log: Log;
   onExit: (error: Error) => void;
 }
 
-export function parseTunnelLog(line: string): { url?: string; metricsUrl?: string } {
+export function parseTunnelLog(line: string): { url?: string; metricsUrl?: string; rateLimited: boolean } {
   const url = line.match(/https:\/\/(?!api\.)[a-z0-9-]+\.trycloudflare\.com(?=[\s"/]|$)/)?.[0];
   const metrics = line.includes('Starting metrics server')
     ? line.match(/127\.0\.0\.1:(\d+)\/metrics/)?.[1]
     : undefined;
-  return { url, metricsUrl: metrics ? `http://127.0.0.1:${metrics}/ready` : undefined };
+  const rateLimited = /\bquick tunnel provisioning failed with status 429(?=[:\s"\\]|$)/i.test(line);
+  return { url, metricsUrl: metrics ? `http://127.0.0.1:${metrics}/ready` : undefined, rateLimited };
 }
 
-export async function startTunnel(options: TunnelOptions): Promise<{
+interface Tunnel {
   url: string;
   stop(): Promise<void>;
-}> {
+}
+
+class TunnelRateLimitError extends Error {}
+
+export async function startTunnel(options: TunnelOptions): Promise<Tunnel> {
+  const maxRetries = options.retries ?? 10;
+  for (let retries = 0; ; retries++) {
+    try {
+      return await startTunnelAttempt(options);
+    } catch (error) {
+      if (!(error instanceof TunnelRateLimitError) || options.signal?.aborted) throw error;
+      if (retries === maxRetries) {
+        error.message = `Cloudflare 临时隧道创建被限流（HTTP 429）：已重试 ${retries} 次，达到配置上限，请稍后重试或使用固定隧道。\n${error.message}`;
+        throw error;
+      }
+      options.log('cloudflared', `WARN Cloudflare 临时隧道创建被限流（HTTP 429，请求过于频繁）；立即重试（第 ${retries + 1}/${maxRetries} 次）`);
+    }
+  }
+}
+
+async function startTunnelAttempt(options: TunnelOptions): Promise<Tunnel> {
   options.signal?.throwIfAborted();
   if (options.token && !options.publicUrl) {
     throw new Error('固定隧道需要配置 publicUrl，并在 Cloudflare 中设置域名到本地端口的路由');
@@ -38,6 +60,24 @@ export async function startTunnel(options: TunnelOptions): Promise<{
   const abort = new AbortController();
   let ready = false;
   let stopping = false;
+  let rateLimited = false;
+  // 首 8 行保留 CLI 参数错误，尾 12 行保留退出原因；每行最多 1000 字符，总存储有界。
+  const firstLines: string[] = [];
+  const lastLines: string[] = [];
+  let omitted = false;
+  const secrets = options.token ? [...new Set([
+    options.token, encodeURIComponent(options.token), JSON.stringify(options.token).slice(1, -1),
+  ])].sort((a, b) => b.length - a.length) : [];
+  function redact(text: string): string {
+    for (const secret of secrets) text = text.replaceAll(secret, '[已隐藏]');
+    return text;
+  }
+  function diagnose(error: Error): Error {
+    const lines = [...firstLines, ...(omitted ? ['…中间输出已省略…'] : []), ...lastLines];
+    error.message = redact(error.message);
+    if (lines.length) error.message += `\ncloudflared 诊断输出：\n${lines.join('\n')}`;
+    return error;
+  }
   let stopPromise: Promise<void> | undefined;
   const stop = (): Promise<void> => stopPromise ??= (async () => {
     stopping = true;
@@ -83,8 +123,12 @@ export async function startTunnel(options: TunnelOptions): Promise<{
       args,
       env,
       onExit(error) {
-        rejectExit(error);
-        if (ready && !stopping) options.onExit(error);
+        void child!.exited.then(({ code }) => {
+          const failure = !options.token && !ready && rateLimited && code !== null && code !== 0
+            ? new TunnelRateLimitError(error.message) : error;
+          rejectExit(failure);
+          if (ready && !stopping) options.onExit(diagnose(failure));
+        });
       },
     });
     let url = options.token ? options.publicUrl : undefined;
@@ -92,9 +136,19 @@ export async function startTunnel(options: TunnelOptions): Promise<{
     const readers = [child.stdout, child.stderr].map((input) => createInterface({ input }));
     for (const reader of readers) {
       reader.on('line', (line: string) => {
-        options.log('cloudflared', options.token ? line.replaceAll(options.token, '[已隐藏]') : line);
+        const safeLine = redact(line);
+        if (safeLine.trim()) {
+          const bounded = safeLine.length > 1000 ? `${safeLine.slice(0, 999)}…` : safeLine;
+          if (firstLines.length < 8) firstLines.push(bounded);
+          else {
+            if (lastLines.length === 12) { lastLines.shift(); omitted = true; }
+            lastLines.push(bounded);
+          }
+        }
+        options.log('cloudflared', safeLine);
         const parsed = parseTunnelLog(line);
-        if (!options.token && parsed.url) url = parsed.url;
+        if (parsed.rateLimited) rateLimited = true;
+        if (!options.token && parsed.url) { url = parsed.url; rateLimited = false; }
         if (parsed.metricsUrl) metricsUrl = parsed.metricsUrl;
       });
     }
@@ -123,6 +177,7 @@ export async function startTunnel(options: TunnelOptions): Promise<{
     return { url: publicUrl, stop };
   } catch (error) {
     await stop();
+    if (!options.signal?.aborted && error instanceof Error) throw diagnose(error);
     throw error;
   }
 }

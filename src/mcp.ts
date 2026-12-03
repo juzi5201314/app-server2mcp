@@ -48,7 +48,7 @@ export class McpTools {
   }
 
   createServer(): Server {
-    const server = new Server({ name: 'app-server2mcp', version: '0.2.0' }, {
+    const server = new Server({ name: 'app-server2mcp', version: '0.2.1' }, {
       capabilities: { tools: {} },
       instructions: '此服务控制用户本机的 Codex。所有客户端共享一个本地 app-server。codex_* 参数包在 params 中，请求返回操作状态；pending 不代表失败，使用 bridge_operation 查询同一个 id。turn/start 完成只表示 turn 已启动，继续使用 bridge_events 直到 turn/completed；遇到服务端请求先检查 bridge_pending_requests 并用 bridge_respond 回复。取消任务用 codex_turn_interrupt。',
     });

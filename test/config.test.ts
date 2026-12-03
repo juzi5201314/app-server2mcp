@@ -171,6 +171,17 @@ test('默认日志简洁，详细输出与 JSON 格式可显式启用并校验',
   assert.throws(() => readConfig({ LOG_VERBOSE: 'yes' }, []), /LOG_VERBOSE/);
 });
 
+test('429 默认重试十次，CLI 覆盖环境配置，零次关闭重试并拒绝无效次数', () => {
+  assert.equal(readConfig({}, []).tunnelRetries, 10);
+  assert.equal(readConfig({ TUNNEL_RETRIES: '4' }, []).tunnelRetries, 4);
+  assert.equal(readConfig({ TUNNEL_RETRIES: '4' }, ['--tunnel-retries', '20']).tunnelRetries, 20);
+  assert.equal(readConfig({}, ['--tunnel-retries', '0']).tunnelRetries, 0);
+  for (const invalid of ['-1', '1.5', 'NaN', 'Infinity', '9007199254740992']) {
+    assert.throws(() => readConfig({}, [`--tunnel-retries=${invalid}`]), /TUNNEL_RETRIES/);
+    assert.throws(() => readConfig({ TUNNEL_RETRIES: invalid }, []), /TUNNEL_RETRIES/);
+  }
+});
+
 test('默认使用 OAuth，允许显式切换鉴权模式和预注册客户端', () => {
   assert.equal(readConfig({}, []).authMode, 'oauth');
   assert.equal(readConfig({ MCP_AUTH_MODE: 'bearer' }, ['--auth-mode', 'url']).authMode, 'url');
