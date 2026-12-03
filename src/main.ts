@@ -5,10 +5,10 @@ import { CodexBridge } from './bridge.js';
 import { help, readConfig } from './config.js';
 import { startHttp } from './http.js';
 import { McpTools } from './mcp.js';
+import { createLogger, renderConnectionInfo } from './logging.js';
 import { loadProtocol } from './schema.js';
 import { startTunnel } from './tunnel.js';
 import { readTunnelConfig, runTunnelCommand } from './tunnel-config.js';
-import type { Log } from './types.js';
 
 async function main(): Promise<void> {
   const args = process.argv.slice(2).filter((arg, index) => !(index === 0 && arg === '--'));
@@ -22,12 +22,12 @@ async function main(): Promise<void> {
     return;
   }
   const config = readConfig(process.env, args, await readTunnelConfig(process.env));
-  const log: Log = (source, message) => {
-    for (const secret of [config.authToken, config.tunnelToken]) {
-      if (secret) message = message.replaceAll(secret, '[已隐藏]');
-    }
-    process.stdout.write(`${JSON.stringify({ time: new Date().toISOString(), source, message })}\n`);
-  };
+  const log = createLogger({
+    verbose: config.verbose, format: config.logFormat,
+    secrets: [config.authToken, config.tunnelToken, config.oauthClient?.secret]
+      .filter((value): value is string => Boolean(value)),
+    write: (text) => { process.stdout.write(text); },
+  });
   const cleanup: (() => Promise<void>)[] = [];
   const abort = new AbortController();
   let stopping: Promise<void> | undefined;
@@ -72,15 +72,13 @@ async function main(): Promise<void> {
     const tools = new McpTools(bridge, catalog);
     const http = await startHttp({
       port: config.port, token: config.authToken, allowedOrigins: config.allowedOrigins, tools, log,
+      authMode: config.authMode, oauthClient: config.oauthClient,
     });
     cleanup.push(() => http.stop());
     if (interrupted) { await http.stop(); checkInterrupted(); }
-    log('mcp', `本地入口：http://127.0.0.1:${http.port}/mcp；已注册 ${tools.tools.length} 个工具`);
-    if (config.generatedToken) {
-      // 仅在启动时显示新生成的凭据，其余日志一律隐藏此 token。
-      process.stdout.write(`${JSON.stringify({ source: 'credentials', MCP_AUTH_TOKEN: config.authToken,
-        message: '自动生成的 token 仅对本次进程有效；将它配置为上游 Authorization: Bearer <token>' })}\n`);
-    }
+    const path = config.authMode === 'url' ? `/mcp/${encodeURIComponent(config.authToken)}` : '/mcp';
+    const localUrl = `http://127.0.0.1:${http.port}${path}`;
+    let url = localUrl;
     if (config.tunnel) {
       const tunnel = await startTunnel({
         binary: config.cloudflaredBin, port: http.port, token: config.tunnelToken,
@@ -89,10 +87,13 @@ async function main(): Promise<void> {
       cleanup.push(() => tunnel.stop());
       if (interrupted) { await tunnel.stop(); checkInterrupted(); }
       http.allowOrigin(tunnel.url);
-      log('ready', `公网 MCP 入口：${tunnel.url}/mcp`);
-    } else {
-      log('ready', '本地 MCP 已就绪；隧道已关闭');
+      http.setPublicUrl(tunnel.url);
+      url = `${tunnel.url}${path}`;
     }
+    process.stdout.write(renderConnectionInfo({
+      url, localUrl: config.authMode === 'oauth' ? undefined : localUrl,
+      authToken: config.authToken, authMode: config.authMode, format: config.logFormat,
+    }));
   } catch (error) {
     if (interrupted) await shutdown();
     else await shutdown(error instanceof Error ? error : new Error(String(error)));

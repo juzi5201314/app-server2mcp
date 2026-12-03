@@ -6,9 +6,8 @@ import { readConfig } from '../src/config.js';
 
 const token = 'test-token-with-at-least-thirty-two-characters';
 
-test('默认生成 Bearer token，命令行配置优先于环境变量', () => {
+test('默认生成本机访问凭据，命令行配置优先于环境变量', () => {
   const defaults = readConfig({}, []);
-  assert.equal(defaults.generatedToken, true);
   assert.match(defaults.authToken, /^[A-Za-z0-9_-]{43}$/);
   assert.equal(defaults.tunnel, true);
 
@@ -18,7 +17,6 @@ test('默认生成 Bearer token，命令行配置优先于环境变量', () => {
   }, ['--port', '4321', '--no-tunnel', '--experimental', '--codex-arg=--enable', '--codex-arg=new-feature']);
   assert.equal(config.port, 4321);
   assert.equal(config.authToken, token);
-  assert.equal(config.generatedToken, false);
   assert.equal(config.tunnel, false);
   assert.equal(config.experimental, true);
   assert.deepEqual(config.codexArgs, ['--enable', 'new-feature']);
@@ -84,7 +82,6 @@ test('所有新增命令行配置覆盖环境变量与保存的隧道配置', ()
   assert.equal(config.codexBin, 'cli-codex');
   assert.equal(config.cloudflaredBin, 'cli-cloudflared');
   assert.equal(config.authToken, cliToken);
-  assert.equal(config.generatedToken, false);
   assert.equal(config.tunnelToken, 'cli-tunnel-token');
   assert.equal(config.publicUrl, 'https://cli.example.com');
   assert.equal(config.eventCapacity, 300);
@@ -96,7 +93,6 @@ test('所有新增命令行配置覆盖环境变量与保存的隧道配置', ()
 test('命令行显式访问令牌不会被当成自动生成的令牌', () => {
   const config = readConfig({}, ['--auth-token', token]);
   assert.equal(config.authToken, token);
-  assert.equal(config.generatedToken, false);
 });
 
 test('相对可执行文件路径基于启动目录解析，不随 Codex 工作目录变化', () => {
@@ -161,4 +157,31 @@ test('新增命令行选项遵守令牌、容量、origin 与固定隧道校验'
   assert.throws(() => readConfig({}, [
     '--tunnel-token', 'token', '--public-url', 'http://codex.example.com',
   ]), /HTTPS/);
+});
+
+test('默认日志简洁，详细输出与 JSON 格式可显式启用并校验', () => {
+  const defaults = readConfig({}, []);
+  assert.equal(defaults.verbose, false);
+  assert.equal(defaults.logFormat, 'pretty');
+  const config = readConfig({ LOG_FORMAT: 'json', LOG_VERBOSE: 'false' }, ['--verbose', '--log-format', 'pretty']);
+  assert.equal(config.verbose, true);
+  assert.equal(config.logFormat, 'pretty');
+  assert.equal(readConfig({ LOG_FORMAT: 'json', LOG_VERBOSE: 'true' }, []).verbose, true);
+  assert.throws(() => readConfig({}, ['--log-format', 'invalid']), /LOG_FORMAT/);
+  assert.throws(() => readConfig({ LOG_VERBOSE: 'yes' }, []), /LOG_VERBOSE/);
+});
+
+test('默认使用 OAuth，允许显式切换鉴权模式和预注册客户端', () => {
+  assert.equal(readConfig({}, []).authMode, 'oauth');
+  assert.equal(readConfig({ MCP_AUTH_MODE: 'bearer' }, ['--auth-mode', 'url']).authMode, 'url');
+  assert.equal(readConfig({ MCP_AUTH_MODE: 'bearer' }, []).authMode, 'bearer');
+  assert.throws(() => readConfig({}, ['--auth-mode', 'none']), /MCP_AUTH_MODE/);
+  assert.throws(() => readConfig({}, ['--oauth-client-id', 'gemini']), /同时配置/);
+  const config = readConfig({}, [
+    '--oauth-client-id', 'gemini', '--oauth-client-secret', 'client-secret',
+    '--oauth-redirect-uri', 'https://client.example/callback',
+  ]);
+  assert.deepEqual(config.oauthClient, {
+    id: 'gemini', secret: 'client-secret', redirectUris: ['https://client.example/callback'],
+  });
 });

@@ -14,10 +14,13 @@ export interface Config {
   tunnelToken?: string;
   publicUrl?: string;
   authToken: string;
-  generatedToken: boolean;
   allowedOrigins: string[];
   experimental: boolean;
   eventCapacity: number;
+  verbose: boolean;
+  logFormat: 'pretty' | 'json';
+  authMode: 'oauth' | 'url' | 'bearer';
+  oauthClient?: { id: string; secret: string; redirectUris: string[] };
 }
 
 export const help = `app-server2mcp：将本机 Codex app-server 暴露为远程 MCP
@@ -27,7 +30,11 @@ export const help = `app-server2mcp：将本机 Codex app-server 暴露为远程
   --codex-bin <路径或命令>     Codex 可执行文件（默认从 PATH 查找 codex）
   --cloudflared-bin <路径>     cloudflared 可执行文件（默认从 PATH 查找）
   --port <端口>               本地监听端口（默认 3000，地址为 127.0.0.1）
-  --auth-token <token>        MCP Bearer token（默认每次随机生成）
+  --auth-mode <oauth|url|bearer> 鉴权模式（默认 oauth）
+  --auth-token <token>        本机访问凭据（默认每次随机生成）
+  --oauth-client-id <ID>      可选的预注册 OAuth 客户端 ID
+  --oauth-client-secret <密钥> 预注册客户端密钥，与 ID、回调配套
+  --oauth-redirect-uri <URL>  预注册回调，可重复；使用客户端提供的重定向 URI
   --tunnel-token <token>      本次启动使用的 Cloudflare Tunnel token
   --public-url <HTTPS URL>    固定隧道 origin，不含 /mcp
   --tunnel / --no-tunnel      启用隧道 / 仅启动本地 MCP（默认启用）
@@ -36,6 +43,8 @@ export const help = `app-server2mcp：将本机 Codex app-server 暴露为远程
   --codex-arg <参数>          传给 app-server 的参数，可重复
   --event-capacity <条数>     保留的事件条数（默认 10000）
   --allowed-origin <origin>   额外允许的 Origin，可重复
+  --verbose                  输出详细 Codex/cloudflared 日志（默认只保留警告与错误）
+  --log-format <pretty|json>  日志格式（默认 pretty）
   --help                     显示帮助
 
 固定隧道配置命令（保存后无需每次传 token）：
@@ -45,7 +54,8 @@ export const help = `app-server2mcp：将本机 Codex app-server 暴露为远程
 
 优先级：启动参数 > 环境变量 > 启动目录 .env > 保存的隧道配置 > 默认值。
 APP_SERVER2MCP_CONFIG 可指定隧道配置文件；默认位于用户配置目录。
-公网客户端使用 /mcp 端点和 Authorization: Bearer <MCP_AUTH_TOKEN>。
+默认通过 OAuth 授权页输入本机访问凭据授权；启动后复制完整 MCP 入口。
+url 模式的完整地址含访问密钥；bearer 模式使用 Authorization 请求头。
 `;
 
 function integer(value: string, name: string, min: number, max: number): number {
@@ -87,10 +97,31 @@ export function readConfig(env: NodeJS.ProcessEnv, args: string[], saved?: Saved
     experimental: { type: 'boolean' }, 'no-experimental': { type: 'boolean' },
     'codex-arg': { type: 'string', multiple: true },
     'event-capacity': { type: 'string' }, 'allowed-origin': { type: 'string', multiple: true },
+    verbose: { type: 'boolean' }, 'log-format': { type: 'string' },
+    'auth-mode': { type: 'string' }, 'oauth-client-id': { type: 'string' },
+    'oauth-client-secret': { type: 'string' }, 'oauth-redirect-uri': { type: 'string', multiple: true },
   } });
   if (values.tunnel && values['no-tunnel']) throw new Error('--tunnel 和 --no-tunnel 不能同时使用');
   if (values.experimental && values['no-experimental']) {
     throw new Error('--experimental 和 --no-experimental 不能同时使用');
+  }
+  const logFormat = values['log-format'] ?? env.LOG_FORMAT ?? 'pretty';
+  if (logFormat !== 'pretty' && logFormat !== 'json') {
+    throw new Error('LOG_FORMAT / --log-format 必须是 pretty 或 json');
+  }
+  const authMode = values['auth-mode'] ?? env.MCP_AUTH_MODE ?? 'oauth';
+  if (authMode !== 'oauth' && authMode !== 'url' && authMode !== 'bearer') {
+    throw new Error('MCP_AUTH_MODE / --auth-mode 必须是 oauth、url 或 bearer');
+  }
+  const clientId = values['oauth-client-id'] ?? env.OAUTH_CLIENT_ID;
+  const clientSecret = values['oauth-client-secret'] ?? env.OAUTH_CLIENT_SECRET;
+  const redirectUris = values['oauth-redirect-uri'] ?? env.OAUTH_REDIRECT_URIS?.split(',');
+  let oauthClient: Config['oauthClient'];
+  if (clientId !== undefined || clientSecret !== undefined || redirectUris !== undefined) {
+    if (!clientId?.trim() || !clientSecret?.trim() || !redirectUris?.length) {
+      throw new Error('预注册 OAuth 客户端必须同时配置 ID、密钥和至少一个回调 URI');
+    }
+    oauthClient = { id: clientId, secret: clientSecret, redirectUris: redirectUris.map((uri) => uri.trim()) };
   }
   const cwd = resolve(values.cwd ?? env.CODEX_CWD ?? process.cwd());
   if (!statSync(cwd).isDirectory()) throw new Error('CODEX_CWD 必须是存在的目录');
@@ -124,10 +155,13 @@ export function readConfig(env: NodeJS.ProcessEnv, args: string[], saved?: Saved
     port: integer(values.port ?? env.PORT ?? '3000', 'PORT', 1, 65535),
     cwd, codexBin: executable(values['codex-bin'] ?? env.CODEX_BIN ?? 'codex', 'CODEX_BIN'), codexArgs,
     cloudflaredBin: executable(values['cloudflared-bin'] ?? env.CLOUDFLARED_BIN ?? 'cloudflared', 'CLOUDFLARED_BIN'),
-    tunnel, tunnelToken, publicUrl, authToken, generatedToken: configuredAuthToken === undefined,
+    tunnel, tunnelToken, publicUrl, authToken,
     allowedOrigins: (values['allowed-origin'] ?? (env.ALLOWED_ORIGINS ?? '').split(',').filter(Boolean))
       .map((value) => origin(value.trim())),
     experimental: !values['no-experimental'] && (values.experimental ?? boolean(env.CODEX_EXPERIMENTAL, 'CODEX_EXPERIMENTAL', true)),
     eventCapacity: integer(values['event-capacity'] ?? env.EVENT_CAPACITY ?? '10000', 'EVENT_CAPACITY', 1, 1000000),
+    verbose: values.verbose ?? boolean(env.LOG_VERBOSE, 'LOG_VERBOSE', false),
+    logFormat,
+    authMode, oauthClient,
   };
 }

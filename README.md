@@ -4,7 +4,7 @@
 
 ```mermaid
 flowchart LR
-    A[上游 MCP 客户端] -->|HTTPS /mcp + Bearer token| B[Cloudflare Tunnel]
+    A[上游 MCP 客户端] -->|HTTPS + OAuth 或访问密钥| B[Cloudflare Tunnel]
     B -->|本机 HTTP| C[app-server2mcp]
     C <-->|stdio JSONL| D[codex app-server]
     D --> E[本地项目、命令与 Codex 会话]
@@ -50,19 +50,48 @@ pnpm dev --codex-bin /absolute/path/to/codex --cwd /absolute/path/to/project --p
 
 `--cwd` 是 Codex 要操作的项目目录；`--codex-bin` 是可执行文件本身，不是它所在的文件夹。未指定时从 `PATH` 查找 `codex`。带路径的相对值（例如 `./tools/codex`）按程序启动目录解析，不受 `--cwd` 影响。
 
-未配置固定隧道时，默认启动一个临时 trycloudflare 隧道。stdout 会输出：
+未配置固定隧道时，默认启动临时 trycloudflare 隧道。就绪后终端会单独显示可复制的完整 MCP 地址和授权凭据，普通启动日志默认隐藏，警告和错误保留。不要只复制域名，入口需要包含 `/mcp`。
 
-- `source: "credentials"`：自动生成的 `MCP_AUTH_TOKEN`，仅显示一次，每次启动不同。
-- `source: "mcp"`：本地地址，默认 `http://127.0.0.1:3000/mcp`。
-- `source: "ready"`：公网 MCP 地址，例如 `https://random-name.trycloudflare.com/mcp`。只有 cloudflared 的 `/ready` 返回成功后才输出此地址。
+**从 0.2.0 开始默认使用 OAuth。** 继续使用原有 Header token 客户端时，增加 `--auth-mode bearer`。
 
-上游选择 **Streamable HTTP**，使用日志中的公网 `/mcp` 地址，并添加请求头：
+### 默认 OAuth
 
-```text
-Authorization: Bearer <MCP_AUTH_TOKEN>
+```bash
+app-server2mcp --cwd /absolute/path/to/project
 ```
 
-支持 `url` / `headers` 配置的 MCP 客户端可参考下面的形式；字段应以所用客户端为准：
+在 Gemini Web 等客户端填入终端显示的完整 MCP 地址。客户端发起 OAuth 后，在本服务授权页输入终端显示的“OAuth 授权凭据”，检查客户端和回调地址，再确认授权。该凭据是本机访问凭据，不是 Google 密码，也不是 OAuth 客户端密钥。
+
+服务提供 OAuth 元数据发现、授权码与 S256 PKCE、动态客户端注册、访问令牌、刷新和撤销；不依赖第三方登录服务。[Gemini Web 支持动态客户端注册](https://support.google.com/gemini/answer/17209137?hl=en)，连接本服务时可以留空客户端 ID / 密钥。若其他客户端要求手动填写，先复制它提供的**重定向 URI**，用以下参数预注册：
+
+```bash
+app-server2mcp \
+  --oauth-client-id gemini \
+  --oauth-client-secret 'YOUR_RANDOM_CLIENT_SECRET' \
+  --oauth-redirect-uri 'https://client.example.com/actual-callback'
+```
+
+将相同的 ID / 密钥填入客户端；回调必须替换为客户端提供的实际值，不要使用示例地址。回调仅接受 HTTPS，或用于本地客户端的 HTTP loopback。OAuth 注册和授权保存在进程内存中，重启后需重新连接授权；临时隧道域名改变时也需要更新客户端地址。Gemini Web 的具体界面和接入策略由其自身决定。
+
+### 带密钥的 URL
+
+仅支持粘贴 URL 的客户端可以显式启用：
+
+```bash
+app-server2mcp --auth-mode url --cwd /absolute/path/to/project
+```
+
+终端会显示形如 `https://random-name.trycloudflare.com/mcp/<密钥>` 的完整入口。整行复制即可，不填 OAuth 客户端 ID / 密钥，不需要 Authorization header。此模式使用路径中的独立访问凭据。
+
+**完整 URL 本身就是访问凭据**，应像密码一样保管；客户端历史、代理访问日志和截图都可能保存它。如果客户端强制发起 OAuth，请使用默认 OAuth 模式。
+
+### Bearer 请求头
+
+```bash
+app-server2mcp --auth-mode bearer
+```
+
+支持 `url` / `headers` 配置的 MCP 客户端可参考：
 
 ```json
 {
@@ -75,7 +104,7 @@ Authorization: Bearer <MCP_AUTH_TOKEN>
 }
 ```
 
-项目采用 Bearer token，不实现 OAuth 登录。上游必须能设置该请求头。这个 token 授予持有者通过 Codex 控制本机的能力；所有持有相同 token 的客户端共享同一个 app-server、事件历史和待回复请求。
+三种模式独立启用，不会接受其他模式的凭据绕过鉴权。所有成功授权的客户端共享同一个本地 app-server、事件历史和待回复请求，拥有通过 Codex 控制本机的能力。
 
 发布构建与仅本地运行：
 
@@ -97,7 +126,11 @@ pnpm start -- --no-tunnel
 | `--codex-bin <路径或命令>` | `CODEX_BIN` | 从 `PATH` 查找 `codex` |
 | `--cloudflared-bin <路径或命令>` | `CLOUDFLARED_BIN` | 从 `PATH` 查找 `cloudflared` |
 | `--port <端口>` | `PORT` | `3000`；只监听 `127.0.0.1` |
-| `--auth-token <token>` | `MCP_AUTH_TOKEN` | 每次随机生成 32 字节；显式值至少 32 个无空格 ASCII 字符，设置后不打印 |
+| `--auth-mode <oauth\|url\|bearer>` | `MCP_AUTH_MODE` | 默认 `oauth`；可切换为 URL 密钥或 Bearer 请求头 |
+| `--auth-token <token>` | `MCP_AUTH_TOKEN` | 每次随机生成 32 字节；显式值至少 32 个无空格 ASCII 字符；在就绪面板显示，用于所选模式 |
+| `--oauth-client-id <ID>` | `OAUTH_CLIENT_ID` | 可选预注册客户端 ID，与密钥、回调配套 |
+| `--oauth-client-secret <密钥>` | `OAUTH_CLIENT_SECRET` | 预注册客户端密钥，不作为本机授权凭据使用 |
+| `--oauth-redirect-uri <URI>`，可重复 | `OAUTH_REDIRECT_URIS` | 预注册回调；环境值逗号分隔 |
 | `--tunnel-token <token>` | `CLOUDFLARE_TUNNEL_TOKEN` | 未设置；与公网 URL 配对使用固定隧道 |
 | `--public-url <URL>` | `PUBLIC_URL` | 固定隧道的 HTTPS origin，例如 `https://codex.example.com`，不含 `/mcp` |
 | `--tunnel` / `--no-tunnel` | `TUNNEL_ENABLED` | 默认启用；没有固定隧道配置时使用临时隧道 |
@@ -105,6 +138,8 @@ pnpm start -- --no-tunnel
 | `--codex-arg <参数>`，可重复 | `CODEX_ARGS` | 默认 `[]`；环境值为 JSON 字符串数组，CLI 整体覆盖环境数组 |
 | `--allowed-origin <origin>`，可重复 | `ALLOWED_ORIGINS` | 默认无额外 origin；环境值逗号分隔，CLI 整体覆盖；本地和实际公网地址自动允许 |
 | `--event-capacity <条数>` | `EVENT_CAPACITY` | `10000`；内存事件条数，范围 1–1000000 |
+| `--verbose` | `LOG_VERBOSE` | 默认 `false`；输出详细 Codex/cloudflared 日志 |
+| `--log-format <pretty\|json>` | `LOG_FORMAT` | 默认 `pretty`；`json` 输出单层 JSONL |
 
 两个相反开关不能同时传入。`--help` 可查看完整命令说明。无 Origin 的原生 MCP 客户端可以正常访问。
 
@@ -145,7 +180,7 @@ PORT=3000
 
 在 Cloudflare 中创建远程托管隧道，并为它配置 Published application route：hostname 为 `codex.example.com`，service 为 `http://127.0.0.1:3000`。token 只负责连接已有隧道，不能替你创建 DNS 或 ingress；改变 `PORT` 时也要更新 Cloudflare 路由。就绪检查能确认 edge 连接，无法证明控制台中的域名路由正确。
 
-保存固定隧道配置不会保存 MCP 认证 token。需要上游连接凭据在重启后保持不变时，同时通过 `--auth-token` 或 `.env` 的 `MCP_AUTH_TOKEN` 固定它。
+保存固定隧道配置不会保存 MCP 认证 token。通过 `--auth-token` 或 `.env` 的 `MCP_AUTH_TOKEN` 可固定 URL / Bearer 访问凭据或 OAuth 授权页凭据；OAuth 客户端的注册和令牌仍在重启后失效，需要重新连接授权。
 
 临时隧道不需要 Cloudflare 账号。程序通过独立临时配置避免用户现有 cloudflared 配置干扰，并将固定隧道 token 通过子进程环境传递，避免出现在启动参数中。
 
@@ -197,7 +232,7 @@ PORT=3000
 
 ## 传输与保留规则
 
-[Cloudflare Quick Tunnels 不支持 SSE](https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/)，因此本项目采用 [MCP Streamable HTTP](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports) 的 JSON 响应模式：`POST /mcp` 返回 JSON，`GET /mcp` 返回 `405`；不实现旧版 HTTP+SSE。客户端请求仍应遵循 MCP 规范发送 `Accept: application/json, text/event-stream`。
+[Cloudflare Quick Tunnels 不支持 SSE](https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/)，因此本项目采用 [MCP Streamable HTTP](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports) 的 JSON 响应模式：鉴权成功后，`POST /mcp` 返回 JSON，`GET /mcp` 返回 `405`；URL 模式的端点为 `/mcp/<密钥>`。不实现旧版 HTTP+SSE。客户端请求仍应遵循 MCP 规范发送 `Accept: application/json, text/event-stream`。
 
 每个 HTTP 请求使用独立 MCP transport，底层 Codex 进程和操作记录共享。耗时操作先返回 ID，轮询最多等待 25 秒，因此客户端可以先处理审批再查询结果，不会因单次工具调用一直阻塞而死锁。
 
@@ -205,7 +240,7 @@ PORT=3000
 - 最近 **1000 条已完成操作**的结果保留在内存，未完成操作不参与淘汰。请及时获取结果；HTTP 超时不应盲目重试创建会话、执行命令等有副作用的调用。
 - 事件与操作记录不持久化，重启后从 `after: 0` 开始；原有 Codex 会话能否恢复由本机 Codex 决定，可使用 `thread/list` / `thread/resume`。
 - 单次 HTTP 请求上限 **16 MiB**。事件容量按条数计算，图像、音频和大型命令输出可能占用更多内存。
-- stdout 是 JSONL 日志，包含桥接状态、Codex stderr 和 cloudflared 日志。Codex stdout 专用于解析协议，内容通过 MCP 返回；凭据生成行只在未配置 token 时输出一次，其他日志隐藏本项目的认证及隧道 token。
+- stdout 默认使用简洁文本日志，保留警告、错误及独立就绪面板。`--verbose` 转发详细日志；`--log-format json` 输出单层 JSONL，其中 `source: "ready"` 包含连接信息。就绪面板是唯一主动显示访问凭据的输出，普通日志隐藏本机、隧道和预注册客户端密钥。Codex stdout 专用于协议解析。
 
 ## 开发与验证
 
