@@ -1,0 +1,31 @@
+{
+  "name": "app-server2mcp",
+  "version": "0.1.0",
+  "description": "通过 Cloudflare Tunnel 将本机 Codex app-server 完整暴露为 MCP 工具",
+  "type": "module",
+  "files": ["dist", ".env.example"],
+  "keywords": ["codex", "mcp", "app-server", "cloudflare", "tunnel", "cli"],
+  "publishConfig": { "access": "public", "registry": "https://registry.npmjs.org/" },
+  "bin": { "app-server2mcp": "dist/main.js" },
+  "engines": { "node": ">=22.15.0" },
+  "packageManager": "pnpm@12.15.0",
+  "scripts": {
+    "dev": "tsx src/main.ts",
+    "build": "tsc -p tsconfig.json",
+    "prepack": "pnpm build",
+    "start": "node dist/main.js",
+    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.test.json",
+    "test": "tsx --test --test-timeout=15000 test/*.test.ts",
+    "check": "pnpm typecheck && pnpm test && pnpm build"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "ajv": "^8.17.1",
+    "zod": "^4.3.6"
+  },
+  "devDependencies": {
+    "@types/node": "^22.19.0",
+    "tsx": "^4.21.0",
+    "typescript": "~5.9.3"
+  }
+}
