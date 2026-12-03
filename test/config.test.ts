@@ -182,6 +182,16 @@ test('429 默认重试十次，CLI 覆盖环境配置，零次关闭重试并拒
   }
 });
 
+test('隧道协议默认由 cloudflared 决定，显式 CLI 协议覆盖环境变量', () => {
+  assert.equal(readConfig({}, []).tunnelProtocol, undefined);
+  assert.equal(readConfig({ TUNNEL_PROTOCOL: 'http2' }, []).tunnelProtocol, 'http2');
+  for (const protocol of ['auto', 'quic', 'http2']) {
+    assert.equal(readConfig({ TUNNEL_PROTOCOL: 'http2' }, ['--tunnel-protocol', protocol]).tunnelProtocol, protocol);
+  }
+  assert.throws(() => readConfig({ TUNNEL_PROTOCOL: 'http1' }, []), /TUNNEL_PROTOCOL/);
+  assert.throws(() => readConfig({}, ['--tunnel-protocol', 'udp']), /tunnel-protocol/);
+});
+
 test('默认使用 OAuth，允许显式切换鉴权模式和预注册客户端', () => {
   assert.equal(readConfig({}, []).authMode, 'oauth');
   assert.equal(readConfig({ MCP_AUTH_MODE: 'bearer' }, ['--auth-mode', 'url']).authMode, 'url');

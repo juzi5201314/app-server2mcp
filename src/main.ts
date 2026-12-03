@@ -83,7 +83,7 @@ async function main(): Promise<void> {
       const tunnel = await startTunnel({
         binary: config.cloudflaredBin, port: http.port, token: config.tunnelToken,
         publicUrl: config.publicUrl, log, signal: abort.signal, onExit: (error) => { void shutdown(error); },
-        retries: config.tunnelRetries,
+        retries: config.tunnelRetries, protocol: config.tunnelProtocol,
       });
       cleanup.push(() => tunnel.stop());
       if (interrupted) { await tunnel.stop(); checkInterrupted(); }

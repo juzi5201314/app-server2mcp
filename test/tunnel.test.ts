@@ -85,7 +85,8 @@ test('停止长寿命子进程幂等且不报告异常退出', async () => {
   assert.notEqual((await child.exited).signal, null);
 });
 
-const fakeCloudflared = `#!${process.execPath}
+function fakeCloudflared(protocol?: 'auto' | 'quic' | 'http2'): string {
+  return `#!${process.execPath}
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const http = require('node:http');
@@ -94,6 +95,15 @@ const config = args[args.indexOf('--config') + 1];
 assert.deepEqual(JSON.parse(fs.readFileSync(config, 'utf8')), {});
 console.error('config:' + config);
 assert.equal(args[args.indexOf('--metrics') + 1], '127.0.0.1:0');
+const expectedProtocol = ${JSON.stringify(protocol ?? null)};
+if (expectedProtocol === null) {
+  assert.equal(args.includes('--protocol'), false);
+} else {
+  const index = args.indexOf('--protocol');
+  assert.equal(args.filter((arg) => arg === '--protocol').length, 1);
+  assert.equal(args[index + 1], expectedProtocol);
+  if (args.includes('run')) assert.ok(index < args.indexOf('run'));
+}
 if (args.includes('run')) {
   assert.equal(process.env.TUNNEL_TOKEN, 'test-tunnel-secret');
   assert.equal(args.includes(process.env.TUNNEL_TOKEN), false);
@@ -116,14 +126,22 @@ http.createServer((req, res) => {
   console.error(JSON.stringify({message: 'Starting metrics server on 127.0.0.1:' + this.address().port + '/metrics'}));
 });
 `;
+}
 
-for (const named of [false, true]) {
-  test(`${named ? '固定' : '临时'}隧道等待 /ready 且退出后清理临时配置`, {
+for (const { named, protocol } of [
+  { named: false, protocol: undefined },
+  { named: true, protocol: undefined },
+  { named: false, protocol: 'http2' },
+  { named: true, protocol: 'http2' },
+  { named: false, protocol: 'auto' },
+  { named: false, protocol: 'quic' },
+] as const) {
+  test(`${named ? '固定' : '临时'}隧道使用${protocol ?? '默认'}协议，等待 /ready 并清理配置`, {
     skip: process.platform === 'win32',
   }, async () => {
     const directory = await mkdtemp(join(tmpdir(), 'app-server2mcp-test-'));
     const binary = join(directory, 'cloudflared');
-    await writeFile(binary, fakeCloudflared, { mode: 0o700 });
+    await writeFile(binary, fakeCloudflared(protocol), { mode: 0o700 });
     const logs: string[] = [];
     const displayed: string[] = [];
     const defaultLog = createLogger({
@@ -134,7 +152,7 @@ for (const named of [false, true]) {
     let tunnel: Awaited<ReturnType<typeof startTunnel>> | undefined;
     try {
       tunnel = await startTunnel({
-        binary, port: 4783,
+        binary, port: 4783, protocol,
         token: named ? 'test-tunnel-secret' : undefined,
         publicUrl: named ? 'https://codex.example.com' : undefined,
         log: (source, message) => { logs.push(message); defaultLog(source, message); },
@@ -225,7 +243,7 @@ test('等待 readiness 时取消会终止子进程并清理配置', {
 }, async () => {
   const directory = await mkdtemp(join(tmpdir(), 'app-server2mcp-test-'));
   const binary = join(directory, 'cloudflared');
-  await writeFile(binary, fakeCloudflared, { mode: 0o700 });
+  await writeFile(binary, fakeCloudflared(), { mode: 0o700 });
   const abort = new AbortController();
   let config: string | undefined;
   try {

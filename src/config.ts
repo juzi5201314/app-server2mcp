@@ -12,6 +12,7 @@ export interface Config {
   cloudflaredBin: string;
   tunnel: boolean;
   tunnelRetries: number;
+  tunnelProtocol?: 'auto' | 'quic' | 'http2';
   tunnelToken?: string;
   publicUrl?: string;
   authToken: string;
@@ -40,6 +41,7 @@ export const help = `app-server2mcp：将本机 Codex app-server 暴露为远程
   --public-url <HTTPS URL>    固定隧道 origin，不含 /mcp
   --tunnel / --no-tunnel      启用隧道 / 仅启动本地 MCP（默认启用）
   --tunnel-retries <次数>     临时隧道创建遇 429 时立即重试的次数（默认 10，0 关闭）
+  --tunnel-protocol <auto|quic|http2> Cloudflare 连接协议（默认由 cloudflared 决定）
   --experimental             启用 Codex 实验协议（默认启用）
   --no-experimental          仅导出稳定协议
   --codex-arg <参数>          传给 app-server 的参数，可重复
@@ -97,6 +99,7 @@ export function readConfig(env: NodeJS.ProcessEnv, args: string[], saved?: Saved
     'auth-token': { type: 'string' }, 'tunnel-token': { type: 'string' }, 'public-url': { type: 'string' },
     tunnel: { type: 'boolean' }, 'no-tunnel': { type: 'boolean' },
     'tunnel-retries': { type: 'string' },
+    'tunnel-protocol': { type: 'string' },
     experimental: { type: 'boolean' }, 'no-experimental': { type: 'boolean' },
     'codex-arg': { type: 'string', multiple: true },
     'event-capacity': { type: 'string' }, 'allowed-origin': { type: 'string', multiple: true },
@@ -115,6 +118,10 @@ export function readConfig(env: NodeJS.ProcessEnv, args: string[], saved?: Saved
   const authMode = values['auth-mode'] ?? env.MCP_AUTH_MODE ?? 'oauth';
   if (authMode !== 'oauth' && authMode !== 'url' && authMode !== 'bearer') {
     throw new Error('MCP_AUTH_MODE / --auth-mode 必须是 oauth、url 或 bearer');
+  }
+  const tunnelProtocol = values['tunnel-protocol'] ?? env.TUNNEL_PROTOCOL;
+  if (tunnelProtocol !== undefined && tunnelProtocol !== 'auto' && tunnelProtocol !== 'quic' && tunnelProtocol !== 'http2') {
+    throw new Error('TUNNEL_PROTOCOL / --tunnel-protocol 必须是 auto、quic 或 http2');
   }
   const clientId = values['oauth-client-id'] ?? env.OAUTH_CLIENT_ID;
   const clientSecret = values['oauth-client-secret'] ?? env.OAUTH_CLIENT_SECRET;
@@ -160,6 +167,7 @@ export function readConfig(env: NodeJS.ProcessEnv, args: string[], saved?: Saved
     cloudflaredBin: executable(values['cloudflared-bin'] ?? env.CLOUDFLARED_BIN ?? 'cloudflared', 'CLOUDFLARED_BIN'),
     tunnel, tunnelToken, publicUrl, authToken,
     tunnelRetries: integer(values['tunnel-retries'] ?? env.TUNNEL_RETRIES ?? '10', 'TUNNEL_RETRIES', 0, Number.MAX_SAFE_INTEGER),
+    tunnelProtocol,
     allowedOrigins: (values['allowed-origin'] ?? (env.ALLOWED_ORIGINS ?? '').split(',').filter(Boolean))
       .map((value) => origin(value.trim())),
     experimental: !values['no-experimental'] && (values.experimental ?? boolean(env.CODEX_EXPERIMENTAL, 'CODEX_EXPERIMENTAL', true)),

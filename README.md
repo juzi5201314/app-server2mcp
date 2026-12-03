@@ -135,6 +135,7 @@ pnpm start -- --no-tunnel
 | `--public-url <URL>` | `PUBLIC_URL` | 固定隧道的 HTTPS origin，例如 `https://codex.example.com`，不含 `/mcp` |
 | `--tunnel` / `--no-tunnel` | `TUNNEL_ENABLED` | 默认启用；没有固定隧道配置时使用临时隧道 |
 | `--tunnel-retries <次数>` | `TUNNEL_RETRIES` | 默认 `10`；临时隧道创建遇 429 时立即重试的次数，不含首次尝试，`0` 关闭重试 |
+| `--tunnel-protocol <auto\|quic\|http2>` | `TUNNEL_PROTOCOL` | 默认不指定，使用 cloudflared 自身策略；`http2` 可改用 TCP 连接 Cloudflare |
 | `--experimental` / `--no-experimental` | `CODEX_EXPERIMENTAL` | 默认启用实验协议；关闭时只导出稳定接口 |
 | `--codex-arg <参数>`，可重复 | `CODEX_ARGS` | 默认 `[]`；环境值为 JSON 字符串数组，CLI 整体覆盖环境数组 |
 | `--allowed-origin <origin>`，可重复 | `ALLOWED_ORIGINS` | 默认无额外 origin；环境值逗号分隔，CLI 整体覆盖；本地和实际公网地址自动允许 |
@@ -188,6 +189,14 @@ PORT=3000
 如果创建临时隧道时返回 `quick tunnel provisioning failed with status 429`，程序会明确提示“Cloudflare 临时隧道创建被限流（HTTP 429，请求过于频繁）”，并**立即重试，默认最多 10 次**，不加入退避等待。终端会显示当前重试次数和上限；每次重试前都会停止旧进程、清理临时配置。重试次数不包含首次尝试，默认最多启动 11 次；全部失败后保留错误详情并退出，可以稍后再试或配置固定隧道。
 
 通过 `app-server2mcp --tunnel-retries 20` 调整次数，或使用环境变量 `TUNNEL_RETRIES=20`；`--tunnel-retries 0` 关闭重试。自动重试仅用于临时隧道创建阶段的明确 429；认证、参数、其他状态码和已经就绪后的退出均不会重新创建隧道。cloudflared 失败时会显示截取且已隐藏密钥的诊断输出，即使原始错误没有日志等级，也不会只剩一个退出码。
+
+如果已经出现 `Registered tunnel connection`，随后反复报告 `failed to accept QUIC stream`、`Application error 0x0 (remote)` 或 `rpc: connection closed`，表示已建立的 Cloudflare 连接发生中断。日志中的 `Retrying connection in up to ...` 来自 cloudflared 自身的连接重试，与上述创建接口的 429 重试次数独立。可以按 [Cloudflare 故障排查建议](https://developers.cloudflare.com/tunnel/troubleshooting/)显式改用 HTTP/2 排查 QUIC 链路：
+
+```bash
+app-server2mcp --tunnel-protocol http2
+```
+
+该选项适用于临时和固定隧道，只改变本机 cloudflared 到 Cloudflare 的传输协议，MCP 地址和鉴权方式保持原有设置。`quic` 使用 UDP，`http2` 使用 TCP；`auto` 交由 cloudflared 在满足条件时从 QUIC 切换到 HTTP/2。未指定时保留 cloudflared 的默认行为，所核对的 2026.10.2 版本会为临时隧道选择 QUIC。反复断开时可直接指定 `http2`，但是否能恢复仍取决于实际网络和 Cloudflare 服务状态。
 
 ## MCP 工具与开发流程
 

@@ -12,6 +12,7 @@ export interface TunnelOptions {
   token?: string;
   publicUrl?: string;
   retries?: number;
+  protocol?: 'auto' | 'quic' | 'http2';
   signal?: AbortSignal;
   log: Log;
   onExit: (error: Error) => void;
@@ -102,6 +103,7 @@ async function startTunnelAttempt(options: TunnelOptions): Promise<Tunnel> {
       'tunnel', '--config', config, '--no-autoupdate', '--loglevel', 'info',
       '--output', 'json', '--metrics', '127.0.0.1:0', '--grace-period', '2s',
     ];
+    if (options.protocol) args.push('--protocol', options.protocol);
     const env = { ...process.env };
     delete env.MCP_AUTH_TOKEN;
     // 隧道模式和凭据完全由项目配置决定，避免继承 shell 中的另一条隧道。喵~
