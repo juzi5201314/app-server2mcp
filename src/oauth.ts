@@ -73,11 +73,6 @@ function validateRedirect(value: string): void {
   }
 }
 
-function allowCallback(res: Response, issuerOrigin: string, redirectUri: string): void {
-  // opaque origin 不匹配 'self'，因此显式允许本服务和已校验的回调 origin。
-  res.set('Content-Security-Policy', `${CONTENT_SECURITY_POLICY}; form-action 'self' ${issuerOrigin} ${new URL(redirectUri).origin}`);
-}
-
 function consentPage(client: OAuthClientInformationFull, consent: Consent, nonce: string): string {
   return `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>授权本机 Codex</title><style>body{font:16px system-ui;line-height:1.6;max-width:38rem;margin:8vh auto;padding:1.5rem;color:#17231d;background:#f4f7f5}main{background:white;padding:2rem;border:1px solid #d3dfd7;border-radius:1rem}h1{line-height:1.25}code{overflow-wrap:anywhere}input{box-sizing:border-box;width:100%;padding:.8rem;margin:.5rem 0 1rem;font:inherit}button{font:inherit;padding:.7rem 1.1rem;margin-right:.5rem;cursor:pointer}button[value=allow]{color:white;background:#175c37;border:1px solid #175c37}small{color:#526158}</style>
@@ -212,7 +207,6 @@ export function createOAuth(options: OAuthOptions): {
     for (const [key, value] of Object.entries(result)) callback.searchParams.set(key, value);
     if (authorization.state !== undefined) callback.searchParams.set('state', authorization.state);
     callback.searchParams.set('iss', issuer.href);
-    allowCallback(res, issuer.origin, authorization.redirectUri);
     res.redirect(303, callback.href);
   }
 
@@ -241,7 +235,6 @@ export function createOAuth(options: OAuthOptions): {
       };
       consents.set(nonce, consent);
       res.cookie(cookieName, cookie, { ...cookieOptions, maxAge: CONSENT_SECONDS * 1000 });
-      allowCallback(res, issuer.origin, params.redirectUri);
       res.type('html').send(consentPage(client, consent, nonce));
     },
     async challengeForAuthorizationCode(client, value) {
@@ -293,7 +286,8 @@ export function createOAuth(options: OAuthOptions): {
   handler.use((_req, res, next) => {
     res.set({
       'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer', 'X-Content-Type-Options': 'nosniff',
-      'Content-Security-Policy': `${CONTENT_SECURITY_POLICY}; form-action 'self'`,
+      // 不设 form-action：Chrome 会将其应用到整个 303/302 链，无法预知 OAuth 客户端最终页面的 origin。
+      'Content-Security-Policy': CONTENT_SECURITY_POLICY,
     });
     next();
   });
