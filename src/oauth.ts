@@ -307,16 +307,17 @@ export function createOAuth(options: OAuthOptions): {
     ...rateLimitOptions(), windowMs: 15 * 60 * 1000, limit: 60,
     standardHeaders: true, legacyHeaders: false, message: { error: 'too_many_requests' },
   }), express.urlencoded({ extended: false, limit: '4kb' }), (req, res) => {
-    if (req.headers.origin !== issuer.origin) {
-      res.status(403).send('授权来源不匹配，请从客户端重新发起授权');
-      return;
-    }
     const nonce = typeof req.body?.nonce === 'string' ? req.body.nonce : '';
     const consent = consents.get(nonce);
     const cookie = req.headers.cookie?.split(';').map((value) => value.trim())
       .find((value) => value.startsWith(`${cookieName}=`))?.slice(cookieName.length + 1) ?? '';
     if (!consent || consent.expiresAt <= now() || !timingSafeEqual(consent.cookieHash, digest(cookie))) {
       res.status(403).send('授权请求已过期或会话不匹配，请从客户端重新发起授权');
+      return;
+    }
+    // 某些浏览器会为授权表单发送 Origin: null；随机 nonce 和同站会话 cookie 仍绑定原授权页。
+    if (req.headers.origin !== issuer.origin && req.headers.origin !== 'null') {
+      res.status(403).send('授权来源不匹配，请从客户端重新发起授权');
       return;
     }
     if (req.body.decision === 'deny') {

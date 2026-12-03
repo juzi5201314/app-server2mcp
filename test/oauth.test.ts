@@ -154,6 +154,24 @@ test('OAuth 同意必须同时匹配 owner 凭据、会话 cookie、随机事务
   await replay.arrayBuffer();
 });
 
+test('OAuth 接受 Origin 为 null 的同意表单，但仍要求匹配随机事务与会话 cookie', async (t) => {
+  const { client, authorize, post } = await fixture(t);
+  const authorization = await authorize(await client());
+  const body = { nonce: authorization.nonce, owner_token: ownerToken, decision: 'allow' };
+  for (const [requestBody, cookie] of [
+    [{ ...body, owner_token: 'wrong-owner-token' }, authorization.cookie],
+    [{ ...body, nonce: 'incorrect' }, authorization.cookie],
+    [body, 'app-server2mcp-consent=incorrect'],
+  ] as Array<[Record<string, string>, string]>) {
+    const rejected = await post('/consent', requestBody, { origin: 'null', cookie });
+    assert.equal(rejected.status, 403);
+    await rejected.arrayBuffer();
+  }
+  const response = await post('/consent', body, { origin: 'null', cookie: authorization.cookie });
+  assert.equal(response.status, 303);
+  assert.ok(new URL(response.headers.get('location')!).searchParams.has('code'));
+});
+
 test('OAuth 拒绝授权只返回 access_denied，并保留客户端 state', async (t) => {
   const { client, authorize, post } = await fixture(t);
   const authorization = await authorize(await client());

@@ -1,6 +1,6 @@
 {
   "name": "app-server2mcp",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "description": "通过 Cloudflare Tunnel 将本机 Codex app-server 完整暴露为 MCP 工具",
   "type": "module",
   "files": ["dist", ".env.example"],
