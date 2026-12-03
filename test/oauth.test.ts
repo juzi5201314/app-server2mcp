@@ -157,6 +157,8 @@ test('OAuth 同意必须同时匹配 owner 凭据、会话 cookie、随机事务
 test('OAuth 接受 Origin 为 null 的同意表单，但仍要求匹配随机事务与会话 cookie', async (t) => {
   const { client, authorize, post } = await fixture(t);
   const authorization = await authorize(await client());
+  const expectedFormAction = `form-action 'self' ${issuerUrl.origin} ${new URL(redirectUri).origin}`;
+  assert.ok(authorization.response.headers.get('content-security-policy')?.includes(expectedFormAction));
   const body = { nonce: authorization.nonce, owner_token: ownerToken, decision: 'allow' };
   for (const [requestBody, cookie] of [
     [{ ...body, owner_token: 'wrong-owner-token' }, authorization.cookie],
@@ -169,6 +171,7 @@ test('OAuth 接受 Origin 为 null 的同意表单，但仍要求匹配随机事
   }
   const response = await post('/consent', body, { origin: 'null', cookie: authorization.cookie });
   assert.equal(response.status, 303);
+  assert.ok(response.headers.get('content-security-policy')?.includes(expectedFormAction));
   assert.ok(new URL(response.headers.get('location')!).searchParams.has('code'));
 });
 

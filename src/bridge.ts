@@ -62,7 +62,7 @@ export class CodexBridge {
       await this.child.start();
       if (this.state !== 'starting') throw new Error('Codex app-server 在初始化前退出');
       const operation = this.submit('initialize', {
-        clientInfo: { name: 'app_server2mcp', title: 'app-server2mcp', version: '0.2.3' },
+        clientInfo: { name: 'app_server2mcp', title: 'app-server2mcp', version: '0.2.4' },
         capabilities: { experimentalApi: this.options.experimental },
       });
       const initialized = await this.waitOperation(operation.id, 25_000);

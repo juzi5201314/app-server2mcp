@@ -60,7 +60,7 @@ pnpm dev --codex-bin /absolute/path/to/codex --cwd /absolute/path/to/project --p
 app-server2mcp --cwd /absolute/path/to/project
 ```
 
-在 Gemini Web 等客户端填入终端显示的完整 MCP 地址。客户端发起 OAuth 后，在本服务授权页输入终端显示的“OAuth 授权凭据”，检查客户端和回调地址，再确认授权。浏览器提交授权表单时即使发送 `Origin: null`，服务也会继续校验一次性事务、会话 cookie 和本机授权凭据；其他不匹配的来源仍会拒绝。该凭据是本机访问凭据，不是 Google 密码，也不是 OAuth 客户端密钥。
+在 Gemini Web 等客户端填入终端显示的完整 MCP 地址。客户端发起 OAuth 后，在本服务授权页输入终端显示的“OAuth 授权凭据”，检查客户端和回调地址，再确认授权。授权页会允许表单提交至本服务及经过校验的回调域名，兼容浏览器发送 `Origin: null` 的情况；服务端仍会校验一次性事务、会话 cookie 和本机授权凭据，其他不匹配的来源仍会拒绝。该凭据是本机访问凭据，不是 Google 密码，也不是 OAuth 客户端密钥。
 
 服务提供 OAuth 元数据发现、授权码与 S256 PKCE、动态客户端注册、访问令牌、刷新和撤销；不依赖第三方登录服务。[Gemini Web 支持动态客户端注册](https://support.google.com/gemini/answer/17209137?hl=en)，连接本服务时可以留空客户端 ID / 密钥。若其他客户端要求手动填写，先复制它提供的**重定向 URI**，用以下参数预注册：
 

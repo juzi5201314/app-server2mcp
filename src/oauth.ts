@@ -73,9 +73,9 @@ function validateRedirect(value: string): void {
   }
 }
 
-function allowCallback(res: Response, redirectUri: string): void {
-  // 浏览器可能将 form-action 延续到 POST 后的重定向，仅追加已验证回调的 origin。
-  res.set('Content-Security-Policy', `${CONTENT_SECURITY_POLICY}; form-action 'self' ${new URL(redirectUri).origin}`);
+function allowCallback(res: Response, issuerOrigin: string, redirectUri: string): void {
+  // opaque origin 不匹配 'self'，因此显式允许本服务和已校验的回调 origin。
+  res.set('Content-Security-Policy', `${CONTENT_SECURITY_POLICY}; form-action 'self' ${issuerOrigin} ${new URL(redirectUri).origin}`);
 }
 
 function consentPage(client: OAuthClientInformationFull, consent: Consent, nonce: string): string {
@@ -212,7 +212,7 @@ export function createOAuth(options: OAuthOptions): {
     for (const [key, value] of Object.entries(result)) callback.searchParams.set(key, value);
     if (authorization.state !== undefined) callback.searchParams.set('state', authorization.state);
     callback.searchParams.set('iss', issuer.href);
-    allowCallback(res, authorization.redirectUri);
+    allowCallback(res, issuer.origin, authorization.redirectUri);
     res.redirect(303, callback.href);
   }
 
@@ -241,7 +241,7 @@ export function createOAuth(options: OAuthOptions): {
       };
       consents.set(nonce, consent);
       res.cookie(cookieName, cookie, { ...cookieOptions, maxAge: CONSENT_SECONDS * 1000 });
-      allowCallback(res, params.redirectUri);
+      allowCallback(res, issuer.origin, params.redirectUri);
       res.type('html').send(consentPage(client, consent, nonce));
     },
     async challengeForAuthorizationCode(client, value) {
